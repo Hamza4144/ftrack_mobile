@@ -153,7 +153,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             label: Text(_loading ? 'Signing in…' : 'Log In'),
                           ),
                           const SizedBox(height: 8),
-                          const Text(AppConfig.apiBaseUrl,
+                          Text(AppConfig.apiBaseUrl,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                   fontSize: 10, color: AppTheme.muted)),

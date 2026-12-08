@@ -18,15 +18,22 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  ApiClient({http.Client? client, HostingGate? hostingGate})
+  ApiClient({http.Client? client, HostingGate? hostingGate, String? baseUrl})
       : _client = client ?? http.Client(),
-        _hostingGate = hostingGate ?? HostingGate();
+        _hostingGate = hostingGate ?? HostingGate(),
+        _baseUrl = _trimSlash(baseUrl ?? AppConfig.apiBaseUrl);
 
   static const Duration _requestTimeout = Duration(seconds: 20);
+  static const String _subdirectory = '/ftrack-web/public';
 
   final http.Client _client;
   final HostingGate _hostingGate;
+  final String _baseUrl;
   String? _token;
+
+  static String _trimSlash(String value) {
+    return value.endsWith('/') ? value.substring(0, value.length - 1) : value;
+  }
 
   void setToken(String? token) => _token = token;
 
@@ -52,6 +59,10 @@ class ApiClient {
   /// A browser would set a cookie and open `location.href` with GET. Login
   /// only accepts POST, so the app keeps the original method and body and
   /// sends them to that pass URL.
+  ///
+  /// A 404 that says the login route could not be found means this host is
+  /// serving Laravel from the other root (domain root vs `/ftrack-web/public`).
+  /// Retry that layout before showing the error.
   Future<http.Response> _send(
     String method,
     Uri uri, {
@@ -59,24 +70,16 @@ class ApiClient {
     bool jsonBody = true,
   }) async {
     try {
-      var target = uri;
       var response =
-          await _dispatch(method, target, body: body, jsonBody: jsonBody);
-      for (var attempt = 0;
-          attempt < 2 && _needsAnotherTry(response);
-          attempt++) {
-        if (_hostingGate.isChallenge(response.body)) {
-          if (!_hostingGate.solve(response.body)) {
-            break;
-          }
-          final pass = _hostingGate.passUrl;
-          final resolved = pass == null ? null : Uri.tryParse(pass);
-          if (resolved != null && resolved.hasScheme) {
-            target = resolved;
-          }
-        }
-        response =
-            await _dispatch(method, target, body: body, jsonBody: jsonBody);
+          await _exchange(method, uri, body: body, jsonBody: jsonBody);
+      final alternate = _alternateApiUri(uri);
+      if (alternate != null && _shouldTryAlternate(response)) {
+        response = await _exchange(
+          method,
+          alternate,
+          body: body,
+          jsonBody: jsonBody,
+        );
       }
       if (_isHtml(response.body) || _hostingGate.isChallenge(response.body)) {
         throw ApiException(
@@ -93,6 +96,61 @@ class ApiClient {
       throw ApiException(
           'Unable to reach the server. Check your connection and try again.');
     }
+  }
+
+  Future<http.Response> _exchange(
+    String method,
+    Uri uri, {
+    String? body,
+    bool jsonBody = true,
+  }) async {
+    var target = uri;
+    var response =
+        await _dispatch(method, target, body: body, jsonBody: jsonBody);
+    for (var attempt = 0;
+        attempt < 2 && _needsAnotherTry(response);
+        attempt++) {
+      if (_hostingGate.isChallenge(response.body)) {
+        if (!_hostingGate.solve(response.body)) {
+          break;
+        }
+        final pass = _hostingGate.passUrl;
+        final resolved = pass == null ? null : Uri.tryParse(pass);
+        if (resolved != null && resolved.hasScheme) {
+          target = resolved;
+        }
+      }
+      response =
+          await _dispatch(method, target, body: body, jsonBody: jsonBody);
+    }
+    return response;
+  }
+
+  bool _shouldTryAlternate(http.Response response) {
+    if (response.body.contains('could not be found')) {
+      return true;
+    }
+    return response.statusCode >= 400 && _isHtml(response.body);
+  }
+
+  /// Same API path on the other known install location.
+  Uri? _alternateApiUri(Uri uri) {
+    final path = uri.path;
+    if (path.contains(_subdirectory)) {
+      var stripped = path.replaceFirst(_subdirectory, '');
+      if (!stripped.startsWith('/')) {
+        stripped = '/$stripped';
+      }
+      return uri.replace(path: stripped);
+    }
+
+    final apiAt = path.indexOf('/api/');
+    if (apiAt < 0) {
+      return null;
+    }
+    return uri.replace(
+      path: '${path.substring(0, apiAt)}$_subdirectory${path.substring(apiAt)}',
+    );
   }
 
   bool _needsAnotherTry(http.Response response) {
@@ -161,7 +219,7 @@ class ApiClient {
   }
 
   Uri _uri(String path, [Map<String, String>? query]) {
-    return Uri.parse('${AppConfig.apiRoot}$path')
+    return Uri.parse('$_baseUrl${AppConfig.apiPrefix}$path')
         .replace(queryParameters: query);
   }
 

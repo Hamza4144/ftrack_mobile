@@ -112,6 +112,58 @@ void main() {
     );
   });
 
+  test('a missing login route is retried under the public subdirectory',
+      () async {
+    final client = _QueueClient([
+      http.Response(
+        '{"message":"The route api/v1/rider/login could not be found."}',
+        404,
+      ),
+      http.Response('{"token":"abc"}', 200),
+    ]);
+
+    final json = await ApiClient(
+      client: client,
+      baseUrl: 'https://ftrack.is-great.net',
+    ).post('/login', body: {'email': 'rider@example.com'});
+
+    expect(json['token'], 'abc');
+    expect(client.sent[0].url.path, '/api/v1/rider/login');
+    expect(
+      client.sent[1].url.path,
+      '/ftrack-web/public/api/v1/rider/login',
+    );
+    expect(client.sent[1].method, 'POST');
+    expect(
+      (client.sent[1] as http.Request).body,
+      contains('rider@example.com'),
+    );
+  });
+
+  test('a missing subdirectory login route is retried at the domain root',
+      () async {
+    final client = _QueueClient([
+      http.Response(
+        '{"message":"The route api/v1/rider/login could not be found."}',
+        404,
+      ),
+      http.Response('{"token":"abc"}', 200),
+    ]);
+
+    final json = await ApiClient(
+      client: client,
+      baseUrl: 'https://ftrack.is-great.net/ftrack-web/public',
+    ).post('/login', body: {'email': 'rider@example.com'});
+
+    expect(json['token'], 'abc');
+    expect(
+      client.sent[0].url.path,
+      '/ftrack-web/public/api/v1/rider/login',
+    );
+    expect(client.sent[1].url.path, '/api/v1/rider/login');
+    expect(client.sent[1].method, 'POST');
+  });
+
   test('api error messages stay the server message', () async {
     final client = _QueueClient([
       http.Response('{"message":"Invalid credentials."}', 422),
