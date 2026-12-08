@@ -1,0 +1,64 @@
+
+name: FTrack Rider - iOS Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios:
+    name: Build FTrack Rider for iOS
+    runs-on: macos-latest
+
+    steps:
+      # 1. Get the repository source code
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # 2. Install Flutter
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      # 3. Check build environment
+      - name: Check Xcode and Flutter
+        run: |
+          xcodebuild -version
+          flutter --version
+
+      # 4. Download Flutter packages
+      - name: Get Flutter dependencies
+        working-directory: mobile/rider
+        run: flutter pub get
+
+      # 5. Install iOS CocoaPods dependencies
+      - name: Install CocoaPods dependencies
+        working-directory: mobile/rider/ios
+        run: pod install
+
+      # 6. Build the unsigned iOS application
+      - name: Build unsigned iOS app
+        working-directory: mobile/rider
+        run: |
+          flutter build ios --release --no-codesign \
+            --dart-define=API_BASE_URL=https://ftrack.is-great.net/ftrack-web/public/
+
+      # 7. Package the app as an unsigned IPA
+      - name: Package unsigned IPA
+        working-directory: mobile/rider/build/ios/iphoneos
+        run: |
+          mkdir -p Payload
+          cp -R Runner.app Payload/
+          zip -r -9 FTrackRider-unsigned.ipa Payload
+
+      # 8. Upload the IPA as a downloadable GitHub artifact
+      - name: Upload iOS build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FTrack-Rider-Unsigned-iOS
+          path: mobile/rider/build/ios/iphoneos/FTrackRider-unsigned.ipa
+          retention-days: 7
