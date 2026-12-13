@@ -1,4 +1,5 @@
 # Google Maps for iOS needs CocoaPods (google_maps_flutter_ios).
+source 'https://cdn.cocoapods.org/'
 platform :ios, '15.0'
 
 # CocoaPods analytics sends network stats synchronously affecting flutter build latency.

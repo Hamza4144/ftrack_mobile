@@ -1,4 +1,3 @@
-
 name: FTrack Rider - iOS Build
 
 on:
@@ -13,41 +12,58 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      # 1. Get the repository source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Install Flutter
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
 
-      # 3. Check build environment
       - name: Check Xcode and Flutter
         run: |
           xcodebuild -version
           flutter --version
 
-      # 4. Download Flutter packages
       - name: Get Flutter dependencies
         working-directory: mobile/rider
         run: flutter pub get
 
-      # 5. Install iOS CocoaPods dependencies
       - name: Install CocoaPods dependencies
         working-directory: mobile/rider/ios
-        run: pod install
+        env:
+          COCOAPODS_DISABLE_STATS: 'true'
+          # Low concurrency avoids flaky CDN / HTTP2 failures on GitHub runners.
+          COCOAPODS_CDN_MAX_CONCURRENCY: '1'
+        run: |
+          set -euo pipefail
 
-      # 6. Build the unsigned iOS application
+          # Fresh macOS runners often have a broken CocoaPods "trunk" entry.
+          # Re-add it as a CDN source before pod install.
+          pod repo remove trunk 2>/dev/null || true
+          pod repo add-cdn trunk https://cdn.cocoapods.org/
+
+          for attempt in 1 2 3; do
+            echo "pod install attempt ${attempt}"
+            if pod install --repo-update; then
+              exit 0
+            fi
+            echo "pod install failed on attempt ${attempt}; resetting trunk CDN"
+            pod repo remove trunk 2>/dev/null || true
+            pod repo add-cdn trunk https://cdn.cocoapods.org/
+            sleep $((attempt * 5))
+          done
+
+          echo "pod install failed after retries"
+          exit 1
+
       - name: Build unsigned iOS app
         working-directory: mobile/rider
         run: |
           flutter build ios --release --no-codesign \
-            --dart-define=API_BASE_URL=https://ftrack.is-great.net/ftrack-web/public/
+            --dart-define=API_BASE_URL=https://ftrack.is-great.net/ftrack-web/public
 
-      # 7. Package the app as an unsigned IPA
       - name: Package unsigned IPA
         working-directory: mobile/rider/build/ios/iphoneos
         run: |
@@ -55,7 +71,6 @@ jobs:
           cp -R Runner.app Payload/
           zip -r -9 FTrackRider-unsigned.ipa Payload
 
-      # 8. Upload the IPA as a downloadable GitHub artifact
       - name: Upload iOS build artifact
         uses: actions/upload-artifact@v4
         with:
