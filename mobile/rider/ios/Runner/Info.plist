@@ -73,6 +73,8 @@
 		<string>waze</string>
 		<string>comgooglemaps</string>
 	</array>
+	<key>GMSApiKey</key>
+	<string>AIzaSyBXNyudMCMQfMqHl1wkACuxKwmk8ASvz9E</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

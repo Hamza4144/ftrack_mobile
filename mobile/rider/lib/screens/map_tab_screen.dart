@@ -32,14 +32,24 @@ class _MapTabScreenState extends State<MapTabScreen> {
     });
     try {
       final data = await RiderApi(context.read<AuthService>().api).dashboard();
-      final routes = [...data.activeRoutes, ...data.pendingRoutes];
+      final routes = [
+        ...data.activeRoutes,
+        ...data.pendingRoutes,
+        ...data.completedRoutes,
+      ];
       if (!mounted) {
         return;
       }
-      setState(() => _route = routes.isEmpty ? null : routes.first);
+      setState(() {
+        _route = routes.isEmpty ? null : routes.first;
+        _error = null;
+      });
     } catch (_) {
       if (mounted) {
-        setState(() => _error = 'Could not load the route map.');
+        setState(() {
+          _route = null;
+          _error = 'Could not load the route map.';
+        });
       }
     } finally {
       if (mounted) {

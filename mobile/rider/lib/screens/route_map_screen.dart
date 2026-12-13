@@ -8,8 +8,6 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
-import 'package:google_maps_flutter_android/google_maps_flutter_android.dart';
-import 'package:google_maps_flutter_platform_interface/google_maps_flutter_platform_interface.dart';
 import 'package:provider/provider.dart';
 
 import '../models/delivery_route.dart';
@@ -17,6 +15,7 @@ import '../models/order_job.dart';
 import '../services/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/location_tracker.dart';
+import '../services/maps_platform.dart';
 import '../services/rider_api.dart';
 import '../services/road_route.dart';
 import '../theme/app_theme.dart';
@@ -45,6 +44,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   bool _busy = false;
   bool _locating = true;
   bool _locationReady = false;
+  bool _showMap = false;
   String? _locationNote;
 
   static const _fallback = LatLng(53.7279567, -1.6592771);
@@ -56,14 +56,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   void initState() {
     super.initState();
     _route = widget.routePlan;
-    final mapsImplementation = GoogleMapsFlutterPlatform.instance;
-    if (mapsImplementation is GoogleMapsFlutterAndroid) {
-      mapsImplementation.useAndroidViewSurface = true;
-    }
+    configureGoogleMapsPlatform();
+    // Delay the native map one frame so the scaffold paints first. On iOS the
+    // Maps SDK also needs GMSServices.provideAPIKey in AppDelegate first.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) {
         return;
       }
+      setState(() => _showMap = true);
       _loadRoadPath();
       _loadRoute();
       _watchLocation();
@@ -503,26 +503,32 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       ),
       body: Stack(
         children: [
-          GoogleMap(
-            initialCameraPosition: CameraPosition(target: target, zoom: 12),
-            markers: _markers(),
-            polylines: _polylines(),
-            gestureRecognizers: _mapGestures,
-            myLocationEnabled: _locationReady,
-            myLocationButtonEnabled: false,
-            zoomControlsEnabled: false,
-            zoomGesturesEnabled: true,
-            scrollGesturesEnabled: true,
-            rotateGesturesEnabled: true,
-            tiltGesturesEnabled: false,
-            mapToolbarEnabled: false,
-            compassEnabled: true,
-            padding: EdgeInsets.only(bottom: active == null ? 24 : 132),
-            onMapCreated: (controller) {
-              _map = controller;
-              _fitRoute();
-            },
-          ),
+          if (_showMap)
+            GoogleMap(
+              initialCameraPosition: CameraPosition(target: target, zoom: 12),
+              markers: _markers(),
+              polylines: _polylines(),
+              gestureRecognizers: _mapGestures,
+              myLocationEnabled: _locationReady,
+              myLocationButtonEnabled: false,
+              zoomControlsEnabled: false,
+              zoomGesturesEnabled: true,
+              scrollGesturesEnabled: true,
+              rotateGesturesEnabled: true,
+              tiltGesturesEnabled: false,
+              mapToolbarEnabled: false,
+              compassEnabled: true,
+              padding: EdgeInsets.only(bottom: active == null ? 24 : 132),
+              onMapCreated: (controller) {
+                _map = controller;
+                _fitRoute();
+              },
+            )
+          else
+            const ColoredBox(
+              color: Color(0xFFF3F4F6),
+              child: Center(child: CircularProgressIndicator()),
+            ),
           if (points.isEmpty && _lat == null)
             const Positioned.fill(
               child: ColoredBox(
