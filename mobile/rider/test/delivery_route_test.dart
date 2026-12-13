@@ -69,7 +69,8 @@ void main() {
     expect(updated.openStopCount, 0);
   });
 
-  test('driving legs attach to the following drop and keep the stop status', () {
+  test('driving legs attach to the following drop and keep the stop status',
+      () {
     final route = DeliveryRoutePlan.fromJson({
       'id': 7,
       'accepted': true,
@@ -156,5 +157,24 @@ void main() {
 
     expect(route.isToday, isTrue);
     expect(route.canEnd, isTrue);
+  });
+
+  test('a date-only service day stays on that calendar day on every platform',
+      () {
+    final parsed = DeliveryRoutePlan.parseServiceDate('2026-12-14');
+    expect(parsed, DateTime(2026, 12, 14));
+    expect(parsed?.isUtc, isFalse);
+
+    expect(
+      DeliveryRoutePlan.parseServiceDate('2026-12-14T00:00:00.000000Z'),
+      DateTime(2026, 12, 14),
+    );
+    expect(
+      DeliveryRoutePlan.isSameCalendarDay(
+        DeliveryRoutePlan.parseServiceDate('2026-12-14T00:00:00.000000Z'),
+        DateTime(2026, 12, 14, 23, 30),
+      ),
+      isTrue,
+    );
   });
 }

@@ -169,15 +169,37 @@ class DeliveryRoutePlan {
     return '#RT-$year-${id.toString().padLeft(4, '0')}';
   }
 
-  bool get isToday {
-    final date = serviceDate;
+  bool get isToday => isSameCalendarDay(serviceDate, DateTime.now());
+
+  /// Delivery day from the API (`Y-m-d`), not the phone clock in UTC.
+  /// iOS parses a date-only string as UTC midnight, so a UK/US iPhone
+  /// would treat today's Pakistan route as yesterday and hide it.
+  static bool isSameCalendarDay(DateTime? date, DateTime now) {
     if (date == null) {
       return false;
     }
-    final now = DateTime.now();
     return date.year == now.year &&
         date.month == now.month &&
         date.day == now.day;
+  }
+
+  static DateTime? parseServiceDate(String? raw) {
+    if (raw == null) {
+      return null;
+    }
+    final value = raw.trim();
+    if (value.isEmpty) {
+      return null;
+    }
+    final match = RegExp(r'^(\d{4})-(\d{2})-(\d{2})').firstMatch(value);
+    if (match != null) {
+      return DateTime(
+        int.parse(match.group(1)!),
+        int.parse(match.group(2)!),
+        int.parse(match.group(3)!),
+      );
+    }
+    return DateTime.tryParse(value)?.toLocal();
   }
 
   bool get canEnd => started && !completed && openStopCount == 0;
@@ -261,7 +283,7 @@ class DeliveryRoutePlan {
       accepted: json['accepted'] == true,
       started: json['started'] == true,
       completed: json['completed'] == true,
-      serviceDate: DateTime.tryParse(json['service_date'] as String? ?? ''),
+      serviceDate: parseServiceDate(json['service_date'] as String?),
       stopCount: json['stop_count'] as int? ?? stops.length,
       openStopCount: json['open_stop_count'] as int? ?? stops.length,
       originAddress: originMap?['address'] as String?,

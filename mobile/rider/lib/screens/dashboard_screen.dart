@@ -72,9 +72,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _pendingRoutes = without(_pendingRoutes);
       _activeRoutes = without(_activeRoutes);
       _completedRoutes = without(_completedRoutes);
-      if (!route.isToday) {
-        return;
-      }
       if (route.completed) {
         _completedRoutes = [route, ..._completedRoutes];
       } else if (route.accepted) {
@@ -100,12 +97,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         _active = data.activeJobs;
         _delivered = data.deliveredJobs;
-        _pendingRoutes =
-            data.pendingRoutes.where((route) => route.isToday).toList();
-        _activeRoutes =
-            data.activeRoutes.where((route) => route.isToday).toList();
-        _completedRoutes =
-            data.completedRoutes.where((route) => route.isToday).toList();
+        _pendingRoutes = data.pendingRoutes;
+        _activeRoutes = data.activeRoutes;
+        _completedRoutes = data.completedRoutes;
         _error = null;
         _loaded = true;
       });
