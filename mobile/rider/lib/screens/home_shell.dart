@@ -86,7 +86,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             onOpenProfile: () => _selectTab(3),
             onTrackingChanged: _syncTracking,
           ),
-          _readyTabs.contains(1)
+          // Tear the map down when leaving the tab. Keeping a live GoogleMap
+          // in IndexedStack (and stacking a second one from dashboard push)
+          // has crashed the iOS Maps SDK with an active route.
+          _index == 1
               ? const MapTabScreen()
               : const SizedBox.shrink(),
           _readyTabs.contains(2)

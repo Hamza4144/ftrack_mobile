@@ -39,15 +39,20 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
   StreamSubscription<Position>? _shared;
   List<LatLng>? _roadPath;
   int _roadRequest = 0;
+  int _cameraToken = 0;
   double? _lat;
   double? _lng;
   bool _busy = false;
   bool _locating = true;
-  bool _locationReady = false;
+  /// Fixed before the native map mounts — never toggle after create on iOS.
+  bool _myLocationEnabled = false;
   bool _showMap = false;
   String? _locationNote;
 
   static const _fallback = LatLng(53.7279567, -1.6592771);
+  static const _maxRoadPoints = 250;
+  /// Stable padding; changing GoogleMap.padding after create can crash iOS.
+  static const _mapBottomPadding = 132.0;
   static final _mapGestures = <Factory<OneSequenceGestureRecognizer>>{
     Factory<EagerGestureRecognizer>(() => EagerGestureRecognizer()),
   };
@@ -63,11 +68,39 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       if (!mounted) {
         return;
       }
-      setState(() => _showMap = true);
-      _loadRoadPath();
-      _loadRoute();
-      _watchLocation();
+      unawaited(_bootstrapMap());
     });
+  }
+
+  /// Resolve location permission before mounting GoogleMap so
+  /// [myLocationEnabled] never flips after the native view exists.
+  Future<void> _bootstrapMap() async {
+    await _prepareLocationFlag();
+    if (!mounted) {
+      return;
+    }
+    setState(() => _showMap = true);
+    unawaited(_loadRoadPath());
+    unawaited(_loadRoute());
+    unawaited(_watchLocation());
+  }
+
+  Future<void> _prepareLocationFlag() async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        _myLocationEnabled = false;
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      _myLocationEnabled = permission == LocationPermission.always ||
+          permission == LocationPermission.whileInUse;
+    } catch (_) {
+      _myLocationEnabled = false;
+    }
   }
 
   Future<void> _loadRoute() async {
@@ -108,6 +141,17 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     return points;
   }
 
+  List<LatLng> _downsample(List<LatLng> points) {
+    if (points.length <= _maxRoadPoints) {
+      return points;
+    }
+    final step = (points.length - 1) / (_maxRoadPoints - 1);
+    return [
+      for (var i = 0; i < _maxRoadPoints; i++)
+        points[(i * step).round().clamp(0, points.length - 1)],
+    ];
+  }
+
   Future<void> _loadRoadPath() async {
     final stops = _routePoints();
     if (stops.length < 2) {
@@ -133,8 +177,9 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       if (path == null) {
         return;
       }
-      final road =
-          path.map((point) => LatLng(point.latitude, point.longitude)).toList();
+      final road = _downsample(
+        path.map((point) => LatLng(point.latitude, point.longitude)).toList(),
+      );
       setState(() => _roadPath = road);
       await _moveTo(road);
     } catch (_) {
@@ -192,13 +237,18 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       return const {};
     }
 
+    // Dashed patterns + dense geometry have crashed the iOS Maps SDK.
+    final dashOnAndroid = defaultTargetPlatform == TargetPlatform.android;
+
     return {
       Polyline(
         polylineId: const PolylineId('route'),
         points: points,
         color: const Color(0xFFE41B23),
         width: 5,
-        patterns: [PatternItem.dash(18), PatternItem.gap(10)],
+        patterns: dashOnAndroid
+            ? const [PatternItem.dash(18), PatternItem.gap(10)]
+            : const <PatternItem>[],
         geodesic: !road,
       ),
     };
@@ -214,48 +264,63 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
     return points;
   }
 
+  bool _cameraStillValid(GoogleMapController controller, int token) {
+    return mounted && token == _cameraToken && identical(_map, controller);
+  }
+
   Future<void> _moveTo(List<LatLng> points, {double singleZoom = 15}) async {
     final controller = _map;
-    if (controller == null || points.isEmpty) {
+    if (controller == null || points.isEmpty || !mounted) {
       return;
     }
-    if (points.length == 1) {
-      await controller
-          .animateCamera(CameraUpdate.newLatLngZoom(points.first, singleZoom));
-      return;
-    }
-
-    var south = points.first.latitude;
-    var north = south;
-    var west = points.first.longitude;
-    var east = west;
-    for (final point in points.skip(1)) {
-      south = math.min(south, point.latitude);
-      north = math.max(north, point.latitude);
-      west = math.min(west, point.longitude);
-      east = math.max(east, point.longitude);
-    }
-
-    if ((north - south).abs() < 0.0002 && (east - west).abs() < 0.0002) {
-      await controller.animateCamera(
-          CameraUpdate.newLatLngZoom(LatLng(south, west), singleZoom));
-      return;
-    }
-
-    final bounds = LatLngBounds(
-      southwest: LatLng(south, west),
-      northeast: LatLng(north, east),
-    );
+    final token = ++_cameraToken;
     try {
-      await controller.animateCamera(CameraUpdate.newLatLngBounds(bounds, 64));
-    } catch (_) {
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-      if (!mounted) {
+      if (points.length == 1) {
+        await controller.animateCamera(
+            CameraUpdate.newLatLngZoom(points.first, singleZoom));
         return;
       }
+
+      var south = points.first.latitude;
+      var north = south;
+      var west = points.first.longitude;
+      var east = west;
+      for (final point in points.skip(1)) {
+        south = math.min(south, point.latitude);
+        north = math.max(north, point.latitude);
+        west = math.min(west, point.longitude);
+        east = math.max(east, point.longitude);
+      }
+
+      if ((north - south).abs() < 0.0002 && (east - west).abs() < 0.0002) {
+        if (!_cameraStillValid(controller, token)) {
+          return;
+        }
+        await controller.animateCamera(
+            CameraUpdate.newLatLngZoom(LatLng(south, west), singleZoom));
+        return;
+      }
+
+      final bounds = LatLngBounds(
+        southwest: LatLng(south, west),
+        northeast: LatLng(north, east),
+      );
       try {
-        await _map?.animateCamera(CameraUpdate.newLatLngBounds(bounds, 64));
-      } catch (_) {}
+        if (!_cameraStillValid(controller, token)) {
+          return;
+        }
+        await controller.animateCamera(CameraUpdate.newLatLngBounds(bounds, 64));
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        if (!_cameraStillValid(controller, token)) {
+          return;
+        }
+        try {
+          await controller.animateCamera(CameraUpdate.newLatLngBounds(bounds, 64));
+        } catch (_) {}
+      }
+    } catch (_) {
+      // Native map may already be tearing down.
     }
   }
 
@@ -279,8 +344,15 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       }
       return;
     }
-    await controller
-        .animateCamera(CameraUpdate.newLatLngZoom(LatLng(lat, lng), 16));
+    final token = ++_cameraToken;
+    try {
+      await controller
+          .animateCamera(CameraUpdate.newLatLngZoom(LatLng(lat, lng), 16));
+    } catch (_) {
+      if (!_cameraStillValid(controller, token)) {
+        return;
+      }
+    }
   }
 
   Future<void> _showWholeRoute() => _moveTo(_visiblePoints(includeRider: true));
@@ -304,10 +376,16 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
 
   @override
   void dispose() {
+    _cameraToken++;
     _shared?.cancel();
+    _shared = null;
     if (!LocationTracker.sharing) {
       _watch?.cancel();
     }
+    _watch = null;
+    final map = _map;
+    _map = null;
+    map?.dispose();
     super.dispose();
   }
 
@@ -342,7 +420,11 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
       if (!mounted) {
         return;
       }
-      setState(() => _locationReady = true);
+      // Do not setState myLocationEnabled here — the flag is locked at map create.
+      setState(() {
+        _locating = true;
+        _locationNote = null;
+      });
       final settings =
           LocationTracker.platformSettings(foregroundService: false);
       final latest = LocationTracker.latest;
@@ -509,7 +591,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               markers: _markers(),
               polylines: _polylines(),
               gestureRecognizers: _mapGestures,
-              myLocationEnabled: _locationReady,
+              myLocationEnabled: _myLocationEnabled,
               myLocationButtonEnabled: false,
               zoomControlsEnabled: false,
               zoomGesturesEnabled: true,
@@ -518,10 +600,14 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
               tiltGesturesEnabled: false,
               mapToolbarEnabled: false,
               compassEnabled: true,
-              padding: EdgeInsets.only(bottom: active == null ? 24 : 132),
+              padding: const EdgeInsets.only(bottom: _mapBottomPadding),
               onMapCreated: (controller) {
+                if (!mounted) {
+                  controller.dispose();
+                  return;
+                }
                 _map = controller;
-                _fitRoute();
+                unawaited(_fitRoute());
               },
             )
           else
