@@ -247,7 +247,7 @@ class _RouteMapScreenState extends State<RouteMapScreen> {
         color: const Color(0xFFE41B23),
         width: 5,
         patterns: dashOnAndroid
-            ? const [PatternItem.dash(18), PatternItem.gap(10)]
+            ? <PatternItem>[PatternItem.dash(18), PatternItem.gap(10)]
             : const <PatternItem>[],
         geodesic: !road,
       ),
