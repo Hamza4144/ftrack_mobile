@@ -78,7 +78,7 @@ jobs:
           # Flutter may still print a signing warning; success is Runner.app.
           set +e
           flutter build ios --release --no-codesign \
-            --dart-define=API_BASE_URL=https://ftrack.is-great.net/ftrack-web/public
+            --dart-define=API_BASE_URL=https://ftrack.beddelivery.co.uk
           status=$?
           set -e
 
